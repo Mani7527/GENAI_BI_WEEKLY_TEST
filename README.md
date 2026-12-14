@@ -9,7 +9,6 @@ A RAG-based HR policy assistant over **`novapay_global_hr_manual_50p.pdf`** (50 
 ```mermaid
 flowchart TD
     subgraph ING["① Ingestion pipeline (runs once)"]
-        direction LR
         A["📄 novapay_global_hr_manual_50p.pdf<br/>50 pages"] --> B["PDF loader<br/>pypdf, page by page"]
         B --> C["Cleaning<br/>strip repeated headers / footers"]
         C --> D["Chunker<br/>800 chars · 150 overlap<br/>id = p&lt;page&gt;_c&lt;n&gt;"]
@@ -19,7 +18,6 @@ flowchart TD
     E --> F[("ChromaDB<br/>PersistentClient<br/>./chroma_db · cosine<br/>116 chunks + page metadata")]
 
     subgraph QRY["② Query pipeline (every question)"]
-        direction TB
         Q["❓ answer(question)"] --> QE["Embed question<br/>all-MiniLM-L6-v2"]
         QE --> R["Retriever<br/>top-k = 4"]
         R --> T{"Any chunk with<br/>distance ≤ 0.9?"}
