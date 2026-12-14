@@ -4,24 +4,68 @@ A RAG-based HR policy assistant over **`novapay_global_hr_manual_50p.pdf`** (50 
 
 ## RAG architecture and workflow
 
-```
-            ┌──────────────── INGESTION (runs once, then persisted) ────────────────┐
- PDF ──► pypdf page text ──► strip headers/footers ──► chunk (800 chars, 150 overlap)
-                                                               │  id = p<page>_c<n>
-                                                               ▼
-                                   all-MiniLM-L6-v2 embeddings (local ONNX)
-                                                               ▼
-                                   ChromaDB PersistentClient  ──►  ./chroma_db/
-            └────────────────────────────────────────────────────────────────────────┘
+### 1. Architecture
 
- QUERY:  question ──► embed ──► ChromaDB top-k=4 (cosine) ──► drop hits with distance > 0.9
-                                                   │
-                                 no hits ──► "[not found]"
-                                                   ▼
-                     Grounded generation (gemini-3.5-flash, temperature 0, "use ONLY the context")
-                        └─ or extractive fallback when no API key is set
-                                                   ▼
-                     {"answer": ..., "sources": ["page 11 (p11_c0)", ...]}
+```mermaid
+flowchart LR
+    subgraph ING["① Ingestion pipeline (runs once)"]
+        direction TB
+        A["📄 novapay_global_hr_manual_50p.pdf<br/>50 pages"] --> B["PDF loader<br/>pypdf, page by page"]
+        B --> C["Cleaning<br/>strip repeated headers / footers"]
+        C --> D["Chunker<br/>800 chars · 150 overlap<br/>id = p&lt;page&gt;_c&lt;n&gt;"]
+        D --> E["Embedding model<br/>all-MiniLM-L6-v2 (local ONNX)"]
+    end
+
+    E --> F[("ChromaDB<br/>PersistentClient<br/>./chroma_db · cosine<br/>116 chunks + page metadata")]
+
+    subgraph QRY["② Query pipeline (every question)"]
+        direction TB
+        Q["❓ answer(question)"] --> QE["Embed question<br/>all-MiniLM-L6-v2"]
+        QE --> R["Retriever<br/>top-k = 4"]
+        R --> T{"Any chunk with<br/>distance ≤ 0.9?"}
+        T -- No --> NF["[not found]"]
+        T -- Yes --> P["Grounded prompt<br/>context = retrieved chunks only"]
+        P --> L["Gemini 3.5 Flash<br/>temperature 0"]
+        L --> V{"Answer in context<br/>and cites valid chunk IDs?"}
+        V -- No --> NF
+        V -- Yes --> OUT["✅ {answer, sources}<br/>e.g. page 11 (p11_c0)"]
+    end
+
+    F <-->|similarity search| R
+    K["🔑 .env<br/>GEMINI_API_KEY"] -.-> L
+
+    classDef store fill:#fff4d6,stroke:#c99a00,color:#000
+    classDef llm fill:#e3f0ff,stroke:#2f6fd6,color:#000
+    classDef bad fill:#ffe3e3,stroke:#d64545,color:#000
+    classDef good fill:#e3f7e8,stroke:#2e9a4f,color:#000
+    class F store
+    class L llm
+    class NF bad
+    class OUT good
+```
+
+### 2. Request workflow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Employee
+    participant A as answer()
+    participant C as ChromaDB (persisted)
+    participant G as Gemini 3.5 Flash
+
+    Note over A,C: First run only: PDF → clean → chunk → embed → store in ./chroma_db<br/>Later runs reload the DB, no re-embedding
+    U->>A: "How many weeks of paid paternity leave…?"
+    A->>C: query(question, top_k=4)
+    C-->>A: chunks + page metadata + distances
+    alt no chunk within distance 0.9
+        A-->>U: {"answer": "[not found]", "sources": []}
+    else relevant chunks found
+        A->>G: prompt = rules + retrieved context only
+        G-->>A: answer + "SOURCES: p39_c0"
+        A->>A: keep only cited IDs that were actually retrieved
+        A-->>U: {"answer": "6 weeks … within 6 months", "sources": ["page 39 (p39_c0)"]}
+    end
 ```
 
 | Component | Implementation (`rag.py`) |
