@@ -7,9 +7,9 @@ A RAG-based HR policy assistant over **`novapay_global_hr_manual_50p.pdf`** (50 
 ### 1. Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph ING["① Ingestion pipeline (runs once)"]
-        direction TB
+        direction LR
         A["📄 novapay_global_hr_manual_50p.pdf<br/>50 pages"] --> B["PDF loader<br/>pypdf, page by page"]
         B --> C["Cleaning<br/>strip repeated headers / footers"]
         C --> D["Chunker<br/>800 chars · 150 overlap<br/>id = p&lt;page&gt;_c&lt;n&gt;"]
